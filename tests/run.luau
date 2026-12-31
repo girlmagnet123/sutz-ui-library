@@ -152,6 +152,102 @@ for name, v in { phone = V2.new(844, 390), portrait = V2.new(390, 844), laptop =
 end
 end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
 if not ok then failed += 1 print("ERROR", problem) end
+local good, trouble = xpcall(function()
+	local disk = {}
+	local function start(files)
+		local session = harness.load(V2.new(1920, 1080), "KeyboardAndMouse", files)
+		return session, session.Library, session.Library.Options, session.Library.Toggles
+	end
+	local function click(session, text, twice)
+		local target = find(session.Gui.SutzUI.Root, text).Parent.Parent.Parent
+		fire(target, "Activated")
+		if twice then fire(target, "Activated") end
+		task.wait(0.02)
+	end
+	local a, lib, opt, tog = start(disk)
+	check("saves to files", lib.Storage.Permanent)
+	check("default theme", opt.ThemeManager_ThemeList.Value == "Sutz" and lib.Theme.Main:ToHex() == "1c1b21", lib.Theme.Main:ToHex())
+	lib.Windows[1]:SelectTab("Settings")
+	harness.dump(a, "tests/_settings.json")
+
+	click(a, "Create")
+	check("empty config name refused", next(disk) == nil)
+	opt.SaveManager_ConfigName:SetValue("../evil")
+	click(a, "Create")
+	check("unsafe config name refused", next(disk) == nil)
+	opt.SaveManager_ConfigName:SetValue(" My config ")
+	opt.Saturation:SetValue(12) tog.Bloom:SetValue(true) opt.ScreenshotKey:SetValue("J", "Hold")
+	click(a, "Create")
+	check("config file made", disk["SutzUI/Example/settings/My config.json"] ~= nil)
+	check("config picked in list", opt.SaveManager_ConfigList.Value == "My config")
+	local text = disk["SutzUI/Example/settings/My config.json"] or ""
+	check("config skips menu and theme settings", not text:find("MenuKeybind") and not text:find("ThemeManager_") and not text:find("SaveManager_") and text:find("Saturation") ~= nil)
+	opt.Saturation:SetValue(90)
+	click(a, "Create")
+	check("create never replaces", disk["SutzUI/Example/settings/My config.json"] == text)
+	tog.Bloom:SetValue(false) opt.ScreenshotKey:SetValue("P", "Press")
+	click(a, "Load")
+	check("config loads back", opt.Saturation.Value == 12 and tog.Bloom.Value and opt.ScreenshotKey.Value == "J" and opt.ScreenshotKey.Mode == "Hold")
+	opt.Saturation:SetValue(33)
+	click(a, "Overwrite")
+	check("overwrite asks first", disk["SutzUI/Example/settings/My config.json"] == text)
+	click(a, "Are you sure?")
+	check("overwrite saves", disk["SutzUI/Example/settings/My config.json"] ~= text)
+	click(a, "Set autoload")
+	check("autoload label", find(a.Gui, "Autoload: My config") ~= nil)
+
+	opt.ThemeManager_ThemeList:SetValue("Ocean")
+	check("built-in theme applies", lib.Theme.Main:ToHex() == "161d26" and opt.ThemeManager_Accent1.Value:ToHex() == "4aa8ff")
+	task.wait(0.05)
+	harness.dump(a, "tests/_ocean.json")
+	local old = 0
+	for _, d in lib.Windows[1].Frame:GetDescendants() do
+		local shade = d:FindFirstChildOfClass("UIGradient")
+		if shade and d:IsA("GuiObject") and d.Name ~= "Color" then
+			for _, point in shade.Color.Keypoints do
+				if table.find({ "ff8a5c", "ff5a8a", "b765ff" }, point.Value:ToHex()) then old += 1 end
+			end
+		end
+	end
+	check("no old accent left", old == 0, old)
+	opt.ThemeManager_Accent1:SetValue("ff0000")
+	check("editing a color applies", lib.Theme.Accents[1]:ToHex() == "ff0000" and lib.Theme.Main:ToHex() == "161d26" and opt.ThemeManager_ThemeList.Value == nil)
+	opt.ThemeManager_CustomName:SetValue("Sutz")
+	click(a, "Save")
+	check("built-in name refused", disk["SutzUI/themes/Sutz.json"] == nil)
+	opt.ThemeManager_CustomName:SetValue("Red sea")
+	click(a, "Save")
+	check("custom theme saved", disk["SutzUI/themes/Red sea.json"] ~= nil and opt.ThemeManager_CustomList.Value == "Red sea")
+	click(a, "Set default")
+	check("default theme saved", disk["SutzUI/themes/default.txt"] == "Red sea")
+	lib:Unload()
+
+	local b, lib2, opt2, tog2 = start(disk)
+	check("autoload after restart", opt2.Saturation.Value == 33 and tog2.Bloom.Value)
+	check("theme after restart", lib2.Theme.Accents[1]:ToHex() == "ff0000" and lib2.Theme.Main:ToHex() == "161d26")
+	key(b, "RightShift") check("menu key hides", not lib2.Visible) key(b, "RightShift")
+	opt2.MenuKeybind:SetValue("M")
+	key(b, "RightShift") check("old menu key stops", lib2.Visible)
+	key(b, "M") check("new menu key works", not lib2.Visible) key(b, "M")
+	opt2.MenuKeybind:SetValue("None")
+	key(b, "RightShift") check("no key falls back", not lib2.Visible) key(b, "RightShift")
+	opt2.MenuSize:SetValue("125%") check("menu size", math.abs(lib2.Scale / 1.25 - 1.25) < 0.01, lib2.Scale)
+	opt2.MenuSize:SetValue("100%")
+	opt2.SaveManager_ConfigList:SetValue("My config")
+	disk["SutzUI/Example/settings/My config.json"] = "{broken"
+	local fine = pcall(click, b, "Load") check("broken config survives", fine and opt2.Saturation.Value == 33)
+	opt2.UnloadKeybind:SetValue("K")
+	key(b, "K") task.wait(0.02)
+	check("unload key", lib2.Unloaded and b.Gui:FindFirstChild("SutzUI") == nil)
+
+	local c, lib3, opt3 = start(nil)
+	check("works without files", not lib3.Storage.Permanent)
+	opt3.SaveManager_ConfigName:SetValue("Temp") click(c, "Create")
+	check("keeps config in memory", opt3.SaveManager_ConfigList.Value == "Temp")
+	click(c, "Unload") check("unload asks first", not lib3.Unloaded)
+	click(c, "Are you sure?") check("unload button", lib3.Unloaded and c.Gui:FindFirstChild("SutzUI") == nil)
+end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
+if not good then failed += 1 print("ERROR", trouble) end
 for _, e in harness.Errors do print(e) end
 print(passed .. " passed, " .. failed .. " failed")
 process.exit(failed == 0 and 0 or 1)

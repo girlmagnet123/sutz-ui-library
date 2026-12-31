@@ -3,17 +3,35 @@
 A compact dark menu library for Roblox, in one file.
 
 ```lua
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/girlmagnet123/sutz-ui-library/main/SutzUI.lua"))()
+local Link = "https://raw.githubusercontent.com/girlmagnet123/sutz-ui-library/main/"
+
+local Library = loadstring(game:HttpGet(Link .. "SutzUI.lua"))()
+local ThemeManager = loadstring(game:HttpGet(Link .. "addons/ThemeManager.lua"))()
+local SaveManager = loadstring(game:HttpGet(Link .. "addons/SaveManager.lua"))()
 
 local Window = Library:CreateWindow({ Title = "Sutz UI", Subtitle = "Admin Panel" })
 local Tab = Window:AddTab("Visuals")
+local Settings = Window:AddTab("Settings")
 local Box = Tab:AddLeftGroupbox("Crosshair")
 
 Box:AddToggle("Crosshair", { Text = "Enable Crosshair", Default = true, Callback = print })
 Box:AddSlider("Size", { Text = "Crosshair Size", Min = 0, Max = 100, Default = 7, Suffix = "px" })
+
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+ThemeManager:SetFolder("MyScripts")
+SaveManager:SetFolder("MyScripts/ThisGame")
+SaveManager:IgnoreThemeSettings()
+
+Library:BuildMenuSection(Settings)
+ThemeManager:ApplyToTab(Settings)
+SaveManager:BuildConfigSection(Settings)
+SaveManager:LoadAutoloadConfig()
 ```
 
-In your own Roblox game, put `SutzUI.lua` in a ModuleScript and use `require` for the first line. LocalScripts cannot use `loadstring`.
+Keep that last block at the end of your script, after every control has been added. Both managers are optional.
+
+In your own Roblox game, put each file in its own ModuleScript and use `require` instead of the loadstring lines. LocalScripts cannot use `loadstring`.
 
 See `Example.lua` for every control.
 
@@ -27,6 +45,18 @@ See `Example.lua` for every control.
 | Live panel | `Library:CreateStatusPanel(info)`, then `AddGroup`, `AddState`, `AddBar`, `AddRow` |
 | Saving | `Library:GetConfig()` gives text, `Library:LoadConfig(text)` puts it back |
 | Other | `Library:Notify`, `SetTheme`, `SetScale`, `Toggle`, `Unload` |
+
+## Settings page
+
+| Part | What it adds |
+|---|---|
+| `Library:BuildMenuSection(tab)` | Menu key, unload key, menu size, Unload button |
+| `ThemeManager:ApplyToTab(tab)` | 9 built-in themes, color pickers, custom themes, a default theme |
+| `SaveManager:BuildConfigSection(tab)` | Create, load, overwrite, delete and autoload configs |
+
+- `SaveManager:SetIgnoreIndexes({ "Id" })` leaves a control out of configs.
+- `Library:OnUnload(fn)` runs when the menu unloads. Stop your own loops and undo your changes there, or check `Library.Unloaded`.
+- Files are saved only where `writefile` exists. Without it, configs and themes last until you leave.
 
 Right Shift hides the menu. On phones there is a Menu button.
 

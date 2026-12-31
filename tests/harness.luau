@@ -100,7 +100,7 @@ roblox.implementProperty("GuiObject", "TestSize", function(instance)
 	return size
 end)
 
-function harness.load(viewport, preferred)
+function harness.load(viewport, preferred, files)
 	harness.Viewport = viewport
 	store = {}
 	local playerGui = roblox.Instance.new("Folder")
@@ -145,8 +145,9 @@ function harness.load(viewport, preferred)
 		return assert(services[name], "missing service " .. name)
 	end
 	local source = fs.readFile("SutzUI.lua"):gsub("%.AbsolutePosition", ".TestPosition"):gsub("%.AbsoluteSize", ".TestSize")
-	function game:HttpGet()
-		return source
+	function game:HttpGet(url)
+		local path = string.match(url, "/main/(.+)$")
+		return path == "SutzUI.lua" and source or fs.readFile(path)
 	end
 
 	local environment = {
@@ -166,8 +167,49 @@ function harness.load(viewport, preferred)
 	environment.loadstring = function(text)
 		local chunk = original(text)
 		return function()
-			library = chunk()
-			return library
+			local result = chunk()
+			library = library or result
+			return result
+		end
+	end
+	if files then
+		local folders = {}
+		environment.writefile = function(path, text)
+			assert(folders[string.match(path, "^(.+)/[^/]+$")], "folder missing: " .. path)
+			files[path] = text
+		end
+		environment.readfile = function(path)
+			return assert(files[path], "no such file")
+		end
+		environment.isfile = function(path)
+			return files[path] ~= nil
+		end
+		environment.delfile = function(path)
+			files[path] = nil
+		end
+		environment.isfolder = function(path)
+			if folders[path] then
+				return true
+			end
+			for file in files do
+				if string.sub(file, 1, #path + 1) == path .. "/" then
+					folders[path] = true
+					return true
+				end
+			end
+			return false
+		end
+		environment.makefolder = function(path)
+			folders[path] = true
+		end
+		environment.listfiles = function(path)
+			local found = {}
+			for file in files do
+				if string.sub(file, 1, #path + 1) == path .. "/" then
+					table.insert(found, (string.gsub(file, "/", "\\")))
+				end
+			end
+			return found
 		end
 	end
 	original(fs.readFile("Example.lua"))()

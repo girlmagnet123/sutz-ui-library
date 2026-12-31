@@ -1,4 +1,8 @@
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/girlmagnet123/sutz-ui-library/main/SutzUI.lua"))()
+local Link = "https://raw.githubusercontent.com/girlmagnet123/sutz-ui-library/main/"
+
+local Library = loadstring(game:HttpGet(Link .. "SutzUI.lua"))()
+local ThemeManager = loadstring(game:HttpGet(Link .. "addons/ThemeManager.lua"))()
+local SaveManager = loadstring(game:HttpGet(Link .. "addons/SaveManager.lua"))()
 
 local Toggles = Library.Toggles
 local Options = Library.Options
@@ -58,15 +62,6 @@ end }):AddButton("Reset", function()
 	Options.Saturation:SetValue(50)
 end)
 
-local Menu = Settings:AddLeftGroupbox("Menu")
-Menu:AddSlider("MenuScale", { Text = "Menu Size", Min = 50, Max = 150, Default = 100, Suffix = "%" })
-Menu:AddButton({ Text = "Apply Size", Callback = function()
-	Library:SetScale(Options.MenuScale.Value / 100)
-end })
-Menu:AddButton({ Text = "Unload", DoubleClick = true, Risky = true, Callback = function()
-	Library:Unload()
-end })
-
 local Live = Library:CreateStatusPanel({ Title = "Live Status", Status = "Eating" })
 local Now = Live:AddGroup("Right Now")
 Now:AddState({ Text = "Eating", Detail = "Food 27%", Tag = "In Combat" })
@@ -96,3 +91,18 @@ end)
 Toggles.Crosshair:OnChanged(function(value)
 	print("Crosshair is", value)
 end)
+
+Library:OnUnload(function()
+	print("Menu unloaded")
+end)
+
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+ThemeManager:SetFolder("SutzUI")
+SaveManager:SetFolder("SutzUI/Example")
+SaveManager:IgnoreThemeSettings()
+
+Library:BuildMenuSection(Settings)
+ThemeManager:ApplyToTab(Settings)
+SaveManager:BuildConfigSection(Settings)
+SaveManager:LoadAutoloadConfig()

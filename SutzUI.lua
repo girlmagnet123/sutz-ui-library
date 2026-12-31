@@ -20,7 +20,7 @@ local STATUS_WIDTH = 279
 local SIDE_BY_SIDE_WIDTH = 800
 
 local Library = {
-	Version = "0.1.0",
+	Version = "0.2.0",
 	Toggles = {},
 	Options = {},
 	Windows = {},
@@ -1787,7 +1787,14 @@ local function start(parent)
 		if processed or UserInputService:GetFocusedTextBox() then
 			return
 		end
-		if input.KeyCode == Library.ToggleKey then
+		local bind = Library.ToggleKeybind
+		local pressed
+		if bind and bind.Value ~= "None" then
+			pressed = keyName(input) == bind.Value
+		else
+			pressed = input.KeyCode == Library.ToggleKey
+		end
+		if pressed then
 			Library:Toggle()
 			return
 		end
@@ -2015,10 +2022,13 @@ function Library:SetTheme(changes)
 	end
 end
 
-function Library:GetConfig()
+function Library:GetConfig(filter)
 	local values = {}
 	for _, store in { self.Toggles, self.Options } do
 		for id, option in store do
+			if filter and not filter(id) then
+				continue
+			end
 			local value = option.Value
 			if option.Type == "ColorPicker" then
 				value = value:ToHex()
@@ -2029,7 +2039,7 @@ function Library:GetConfig()
 	return HttpService:JSONEncode(values)
 end
 
-function Library:LoadConfig(text)
+function Library:LoadConfig(text, filter)
 	local ok, values = pcall(function()
 		return HttpService:JSONDecode(text)
 	end)
@@ -2039,12 +2049,130 @@ function Library:LoadConfig(text)
 	for _, store in { self.Toggles, self.Options } do
 		for id, option in store do
 			local entry = values[tostring(id)]
-			if type(entry) == "table" and entry.Type == option.Type then
+			if type(entry) == "table" and entry.Type == option.Type and (not filter or filter(id)) then
 				option:SetValue(entry.Value, entry.Mode)
 			end
 		end
 	end
 	return true
+end
+
+local memory = {}
+local hasFiles = type(writefile) == "function"
+	and type(readfile) == "function"
+	and type(isfile) == "function"
+	and type(delfile) == "function"
+	and type(isfolder) == "function"
+	and type(makefolder) == "function"
+	and type(listfiles) == "function"
+
+local Storage = { Permanent = hasFiles }
+Library.Storage = Storage
+
+function Storage.CleanName(name)
+	name = string.match(tostring(name or ""), "^%s*(.-)%s*$")
+	if name == "" then
+		return nil, "Type a name first."
+	elseif #name > 40 then
+		return nil, "Use 40 characters or fewer."
+	elseif string.find(name, "[^%w _%-]") then
+		return nil, "Use only letters, numbers, spaces, - and _."
+	end
+	return name
+end
+
+function Storage.Write(path, text)
+	if not hasFiles then
+		memory[path] = text
+		return true
+	end
+	return pcall(function()
+		local folder = ""
+		for part in string.gmatch(path, "([^/]+)/") do
+			folder ..= part
+			if not isfolder(folder) then
+				makefolder(folder)
+			end
+			folder ..= "/"
+		end
+		writefile(path, text)
+	end)
+end
+
+function Storage.Read(path)
+	if not hasFiles then
+		return memory[path]
+	end
+	local ok, text = pcall(function()
+		return isfile(path) and readfile(path) or nil
+	end)
+	return ok and text or nil
+end
+
+function Storage.Delete(path)
+	if not hasFiles then
+		memory[path] = nil
+		return true
+	end
+	return pcall(function()
+		if isfile(path) then
+			delfile(path)
+		end
+	end)
+end
+
+function Storage.List(folder)
+	local paths = {}
+	if hasFiles then
+		pcall(function()
+			if isfolder(folder) then
+				paths = listfiles(folder)
+			end
+		end)
+	else
+		for path in memory do
+			if string.sub(path, 1, #folder + 1) == folder .. "/" then
+				table.insert(paths, path)
+			end
+		end
+	end
+	local names = {}
+	for _, path in paths do
+		local name = string.match(path, "([^/\\]+)%.json$")
+		if name then
+			table.insert(names, name)
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+function Library:BuildMenuSection(tab)
+	local section = tab:AddLeftGroupbox("Menu")
+	section:AddLabel("Menu key"):AddKeyPicker("MenuKeybind", { Default = self.ToggleKey.Name, Mode = "Press" })
+	self.ToggleKeybind = self.Options.MenuKeybind
+	section:AddLabel("Unload key"):AddKeyPicker("UnloadKeybind", { Default = "None", Mode = "Press" })
+	self.Options.UnloadKeybind:OnClick(function()
+		self:Unload()
+	end)
+	section:AddDropdown("MenuSize", {
+		Text = "Menu size",
+		Values = { "75%", "100%", "125%", "150%" },
+		Default = "100%",
+		Callback = function(size)
+			self:SetScale(tonumber(string.match(size, "%d+")) / 100)
+		end,
+	})
+	section:AddButton({
+		Text = "Unload",
+		Risky = true,
+		DoubleClick = true,
+		Tooltip = "Removes the menu until you run the script again",
+		Callback = function()
+			self:Unload()
+		end,
+	})
+	return section
 end
 
 function Library:OnUnload(callback)

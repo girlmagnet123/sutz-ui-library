@@ -1,0 +1,9 @@
+---
+globals:
+  readfile: { args: [{ type: string }] }
+  writefile: { args: [{ type: string }, { type: string }] }
+  isfile: { args: [{ type: string }] }
+  delfile: { args: [{ type: string }] }
+  isfolder: { args: [{ type: string }] }
+  makefolder: { args: [{ type: string }] }
+  listfiles: { args: [{ type: string }] }
