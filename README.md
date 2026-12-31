@@ -3,7 +3,7 @@
 A compact dark menu library for Roblox, in one file.
 
 ```lua
-local Library = loadstring(game:HttpGet("YOUR_RAW_LINK_HERE"))()
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/girlmagnet123/sutz-ui-library/main/SutzUI.lua"))()
 
 local Window = Library:CreateWindow({ Title = "Sutz UI", Subtitle = "Admin Panel" })
 local Tab = Window:AddTab("Visuals")

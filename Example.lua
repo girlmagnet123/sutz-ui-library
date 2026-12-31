@@ -1,4 +1,4 @@
-local Library = loadstring(game:HttpGet("YOUR_RAW_LINK_HERE"))()
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/girlmagnet123/sutz-ui-library/main/SutzUI.lua"))()
 
 local Toggles = Library.Toggles
 local Options = Library.Options
