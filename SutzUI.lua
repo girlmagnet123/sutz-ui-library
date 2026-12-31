@@ -22,8 +22,13 @@ local KEYBIND_ROW = 18
 local KEYBIND_CHROME = 46
 local KEYBIND_NAME_WIDTH = 140
 
+local hasMotionSetting, motionSetting = pcall(function()
+	return GuiService.ReducedMotionEnabled
+end)
+local reducedMotion = hasMotionSetting and motionSetting == true
+
 local Library = {
-	Version = "0.3.0",
+	Version = "0.4.0",
 	Toggles = {},
 	Options = {},
 	Windows = {},
@@ -32,6 +37,7 @@ local Library = {
 	UserScale = 1,
 	ToggleKey = Enum.KeyCode.RightShift,
 	Visible = true,
+	Animations = not reducedMotion,
 	Unloaded = false,
 	Theme = {
 		Text = Color3.fromHex("ffffff"),
@@ -51,8 +57,9 @@ local FONT = Font.new("rbxasset://fonts/families/Inconsolata.json")
 
 local connections = {}
 local unloadCallbacks = {}
-local themed = setmetatable({}, { __mode = "k" })
-local scales = setmetatable({}, { __mode = "k" })
+local themed = {}
+local scales = {}
+local tweens = {}
 local conditional = {}
 local openPopup
 local screen, root, popupLayer, tooltip, menuButton
@@ -77,6 +84,77 @@ local function connect(signal, callback)
 	local connection = signal:Connect(callback)
 	table.insert(connections, connection)
 	return connection
+end
+
+local function forget(instance, property)
+	local running = tweens[instance]
+	if running then
+		running[property] = nil
+		if next(running) == nil then
+			tweens[instance] = nil
+		end
+	end
+end
+
+local function animate(instance, goal, duration, done, style)
+	for property, value in goal do
+		local running = tweens[instance]
+		local previous = running and running[property]
+		if previous and previous.Goal == value and not done then
+			continue
+		end
+		if previous then
+			forget(instance, property)
+			previous.Tween:Cancel()
+		end
+		if duration <= 0 or not Library.Animations or Library.Unloaded or instance[property] == value then
+			instance[property] = value
+			if done then
+				done()
+			end
+			continue
+		end
+		local info = TweenInfo.new(duration, style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+		local entry = { Goal = value, Done = done, Tween = TweenService:Create(instance, info, { [property] = value }) }
+		tweens[instance] = tweens[instance] or {}
+		tweens[instance][property] = entry
+		entry.Tween.Completed:Connect(function()
+			local current = tweens[instance]
+			if current and current[property] == entry then
+				forget(instance, property)
+				if done then
+					done()
+				end
+			end
+		end)
+		entry.Tween:Play()
+	end
+end
+
+local function stopTweens(instance)
+	local running = tweens[instance]
+	tweens[instance] = nil
+	for _, entry in running or {} do
+		entry.Tween:Cancel()
+	end
+end
+
+local function settle()
+	local current = tweens
+	tweens = {}
+	for instance, running in current do
+		for property, entry in running do
+			entry.Tween:Cancel()
+			instance[property] = entry.Goal
+		end
+	end
+	for _, running in current do
+		for _, entry in running do
+			if entry.Done then
+				entry.Done()
+			end
+		end
+	end
 end
 
 local function mix(a, b, alpha)
@@ -219,8 +297,8 @@ local function chevron(parent, position)
 		arms[2].BackgroundColor3 = color
 	end
 	function result.SetUp(up)
-		arms[1].Rotation = up and -45 or 45
-		arms[2].Rotation = up and 45 or -45
+		animate(arms[1], { Rotation = up and -45 or 45 }, 0.2)
+		animate(arms[2], { Rotation = up and 45 or -45 }, 0.2)
 	end
 	return result
 end
@@ -331,8 +409,10 @@ local function discard(instance)
 	for _, descendant in instance:GetDescendants() do
 		themed[descendant] = nil
 		scales[descendant] = nil
+		stopTweens(descendant)
 	end
 	themed[instance] = nil
+	stopTweens(instance)
 	instance:Destroy()
 end
 
@@ -340,7 +420,10 @@ local function closePopup()
 	local popup = openPopup
 	openPopup = nil
 	if popup then
-		discard(popup.Catcher)
+		popup.Catcher.Interactable = false
+		animate(popup.Border, { Size = UDim2.fromOffset(popup.Width, 6) }, 0.12, function()
+			discard(popup.Catcher)
+		end)
 		if popup.OnClose then
 			popup.OnClose()
 		end
@@ -356,14 +439,18 @@ local function showPopup(anchor, width, height, onClose)
 	local below = anchorPosition.Y + anchor.AbsoluteSize.Y + 2 * scale
 	local bounds = root.AbsoluteSize
 	local y = below
-	if below + height * scale > bounds.Y - 4 then
-		y = math.max(4, anchorPosition.Y - (height + 2) * scale)
+	local upward = below + height * scale > bounds.Y - 4
+	if upward then
+		y = math.max(4, anchorPosition.Y - (height + 2) * scale) + height * scale
 	end
 	local x = math.clamp(anchorPosition.X, 4, math.max(4, bounds.X - width * scale - 4))
-	local parts = box(catcher, UDim2.fromOffset(x, y), UDim2.fromOffset(width, height))
+	local parts = box(catcher, UDim2.fromOffset(x, y), UDim2.fromOffset(width, 6))
+	parts.Border.AnchorPoint = Vector2.new(0, upward and 1 or 0)
+	parts.Border.ClipsDescendants = true
 	parts.Border.Active = true
 	newScale(parts.Border)
-	openPopup = { Catcher = catcher, OnClose = onClose }
+	animate(parts.Border, { Size = UDim2.fromOffset(width, height) }, 0.2)
+	openPopup = { Catcher = catcher, Border = parts.Border, Width = width, OnClose = onClose }
 	catcher.Activated:Connect(closePopup)
 	return parts
 end
@@ -396,14 +483,14 @@ end
 
 local function hoverOutline(target, outline, color)
 	target.MouseEnter:Connect(function()
-		outline.BackgroundColor3 = color()
+		animate(outline, { BackgroundColor3 = color() }, 0.15)
 	end)
 	target.MouseLeave:Connect(function()
-		outline.BackgroundColor3 = Library.Theme.Outline
+		animate(outline, { BackgroundColor3 = Library.Theme.Outline }, 0.25)
 	end)
 end
 
-local function refreshConditions()
+local function refreshConditions(smooth)
 	local dirty = {}
 	for _, element in conditional do
 		local rule = element.ShowIf
@@ -416,12 +503,13 @@ local function refreshConditions()
 		end
 		if visible ~= element.Visible then
 			element.Visible = visible
+			element.Placed = false
 			element.Frame.Visible = visible
 			dirty[element.Section.Tab] = true
 		end
 	end
 	for tab in dirty do
-		tab:Layout()
+		tab:Layout(smooth)
 	end
 end
 
@@ -439,7 +527,7 @@ local function newOption(kind, info, value)
 		for _, callback in self.Listeners do
 			task.spawn(callback, self.Value)
 		end
-		refreshConditions()
+		refreshConditions(true)
 	end
 	return option
 end
@@ -496,7 +584,7 @@ function Section:_ready(option)
 	return option
 end
 
-function Section:_layout(width, y)
+function Section:_layout(width, y, smooth)
 	local height = 0
 	for _, element in self.Elements do
 		if element.Visible then
@@ -506,7 +594,8 @@ function Section:_layout(width, y)
 			if element.Measure then
 				element:Measure(width)
 			end
-			element.Frame.Position = UDim2.fromOffset(0, height)
+			animate(element.Frame, { Position = UDim2.fromOffset(0, height) }, smooth and element.Placed and 0.22 or 0)
+			element.Placed = true
 			element.Frame.Size = UDim2.new(1, 0, 0, element.Height)
 			if element.Paint then
 				element:Paint(accentAt(y + height))
@@ -737,10 +826,10 @@ function Section:AddToggle(id, info)
 	local click = button(element.Frame)
 	local parts = box(element.Frame, UDim2.new(), UDim2.fromOffset(15, 15))
 	themed[parts.Outline] = nil
-	themed[parts.Fill] = nil
-	parts.Fill.BackgroundColor3 = WHITE
-	local shade = gradient(parts.Fill, WHITE, WHITE, 90)
-	local tick = make("Frame", { Name = "Tick", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, parts.Fill)
+	local light = make("Frame", { Name = "On", Size = UDim2.fromScale(1, 1), Corner = 2 }, parts.Fill)
+	local shade = gradient(light, WHITE, WHITE, 90)
+	local tick = make("Frame", { Name = "Tick", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(1, 1) }, parts.Fill)
+	local pop = make("UIScale", {}, tick)
 	for _, arm in { { 3.9, 6.5, 4.4, 45 }, { 6.7, 5.4, 6.6, -45 } } do
 		make("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -754,16 +843,18 @@ function Section:AddToggle(id, info)
 
 	local accent = accentAt(0)
 	local hovering = false
-	function element:Paint(color)
+	function element:Paint(color, duration)
 		accent = color or accent
+		duration = duration or 0
 		local on = toggle.Value
 		local idle = on and darker(accent) or Library.Theme.Outline
-		parts.Outline.BackgroundColor3 = hovering and accent or idle
-		shade.Color = on and ColorSequence.new(mix(accent, WHITE, 0.18), accent) or ColorSequence.new(Library.Theme.Main)
-		tick.Visible = on
+		animate(parts.Outline, { BackgroundColor3 = hovering and accent or idle }, duration)
+		shade.Color = ColorSequence.new(mix(accent, WHITE, 0.18), accent)
+		animate(light, { BackgroundTransparency = on and 0 or 1 }, duration)
+		animate(pop, { Scale = on and 1 or 0 }, duration, nil, on and Enum.EasingStyle.Back or nil)
 		local token = info.Risky and "Risk" or (on and "Text" or "SoftText")
 		themed[toggle.TextLabel] = { TextColor3 = token }
-		toggle.TextLabel.TextColor3 = Library.Theme[token]
+		animate(toggle.TextLabel, { TextColor3 = Library.Theme[token] }, duration)
 	end
 
 	function toggle:SetValue(value)
@@ -772,7 +863,7 @@ function Section:AddToggle(id, info)
 			return
 		end
 		self.Value = value
-		element:Paint()
+		element:Paint(nil, 0.22)
 		self:Fire()
 	end
 	function toggle:SetText(text)
@@ -784,11 +875,11 @@ function Section:AddToggle(id, info)
 	end)
 	click.MouseEnter:Connect(function()
 		hovering = true
-		element:Paint()
+		element:Paint(nil, 0.15)
 	end)
 	click.MouseLeave:Connect(function()
 		hovering = false
-		element:Paint()
+		element:Paint(nil, 0.25)
 	end)
 	attachTooltip(click, info.Tooltip)
 	addonHost(element, toggle)
@@ -821,10 +912,10 @@ function Section:AddSlider(id, info)
 	local cap = make("Frame", { Name = "Cap", AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.new(0, 2, 1, 0) }, fill)
 	local display = label(parts.Fill, "", 14, UDim2.fromOffset(0, -3), UDim2.new(1, 0, 1, 6), Enum.TextXAlignment.Center)
 
-	local function draw()
+	local function draw(duration)
 		local range = maximum - minimum
 		local fraction = range > 0 and (slider.Value - minimum) / range or 0
-		fill.Size = fraction > 0.01 and UDim2.fromScale(fraction, 1) or UDim2.new(0, 2, 1, 0)
+		animate(fill, { Size = fraction > 0.01 and UDim2.fromScale(fraction, 1) or UDim2.new(0, 2, 1, 0) }, duration or 0)
 		cap.Visible = fraction > 0.01
 		local text = tostring(slider.Value) .. suffix
 		if info.Format then
@@ -852,7 +943,7 @@ function Section:AddSlider(id, info)
 			return
 		end
 		self.Value = value
-		draw()
+		draw(0.18)
 		self:Fire()
 	end
 	function slider:SetRange(newMinimum, newMaximum)
@@ -1005,10 +1096,10 @@ function Section:AddDropdown(id, info)
 				text.TextColor3 = selected and mix(accent, WHITE, 0.25) or Library.Theme.SoftText
 			end
 			row.MouseEnter:Connect(function()
-				row.BackgroundTransparency = 0.94
+				animate(row, { BackgroundTransparency = 0.94 }, 0.1)
 			end)
 			row.MouseLeave:Connect(function()
-				row.BackgroundTransparency = 1
+				animate(row, { BackgroundTransparency = 1 }, 0.2)
 			end)
 			row.Activated:Connect(function()
 				if multi then
@@ -1155,17 +1246,18 @@ function Section:AddButton(info, callback)
 		parts.Fill.BackgroundColor3 = WHITE
 		local shade = gradient(parts.Fill, WHITE, WHITE, 90)
 		local text = label(parts.Fill, entry.Text, 14, UDim2.new(), UDim2.fromScale(1, 1), Enum.TextXAlignment.Center, details.Risky and "Risk" or "Text")
+		local flash = make("Frame", { Name = "Flash", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Corner = 2 }, parts.Fill)
 		local hovering, confirming = false, false
 		entry.Parts = parts
 
-		function entry.Paint()
+		function entry.Paint(duration)
 			local theme = Library.Theme
 			if details.Primary then
 				shade.Color = ColorSequence.new(mix(accent, BLACK, 0.12), mix(accent, BLACK, 0.42))
 			else
 				shade.Color = ColorSequence.new(theme.FieldTop, theme.FieldBottom)
 			end
-			parts.Outline.BackgroundColor3 = (hovering or details.Primary) and accent or theme.Outline
+			animate(parts.Outline, { BackgroundColor3 = (hovering or details.Primary) and accent or theme.Outline }, duration or 0)
 		end
 		function entry:SetText(value)
 			self.Text = value
@@ -1173,6 +1265,8 @@ function Section:AddButton(info, callback)
 		end
 
 		parts.Border.Activated:Connect(function()
+			animate(flash, { BackgroundTransparency = 0.8 }, 0)
+			animate(flash, { BackgroundTransparency = 1 }, 0.35)
 			if details.DoubleClick and not confirming then
 				confirming = true
 				text.Text = "Are you sure?"
@@ -1193,11 +1287,11 @@ function Section:AddButton(info, callback)
 		end)
 		parts.Border.MouseEnter:Connect(function()
 			hovering = true
-			entry.Paint()
+			entry.Paint(0.15)
 		end)
 		parts.Border.MouseLeave:Connect(function()
 			hovering = false
-			entry.Paint()
+			entry.Paint(0.25)
 		end)
 		attachTooltip(parts.Border, details.Tooltip)
 
@@ -1269,7 +1363,7 @@ local function groupFrame(parent, y)
 	local parts = {}
 	parts.Outline = make("Frame", { Name = "Group", Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, 60), Corner = 3, Theme = { BackgroundColor3 = "Outline" } }, parent)
 	parts.Border = make("Frame", { BackgroundColor3 = BLACK, Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), Corner = 3 }, parts.Outline)
-	parts.Fill = make("Frame", { Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), Corner = 2, Theme = { BackgroundColor3 = "Background" } }, parts.Border)
+	parts.Fill = make("Frame", { Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), Corner = 2, ClipsDescendants = true, Theme = { BackgroundColor3 = "Background" } }, parts.Border)
 	parts.Line = make("Frame", { Name = "Accent", Size = UDim2.new(1, 0, 0, 2), Corner = 1, ZIndex = 3 }, parts.Fill)
 	parts.Shade = gradient(parts.Line, WHITE, WHITE)
 	function parts.Paint(color)
@@ -1348,9 +1442,14 @@ function Tab:_addTabbox(side)
 			header.Fill.Size = UDim2.new(1, (first and 0 or -1) - (last and 0 or 1), 1, -1)
 		end
 		border.Activated:Connect(function()
+			if group.Active == index then
+				return
+			end
 			group.Active = index
 			paint()
-			tab:Layout()
+			section.Body.Position = UDim2.fromOffset(3, GROUP_HEADER + 8)
+			animate(section.Body, { Position = UDim2.fromOffset(3, GROUP_HEADER - 2) }, 0.25)
+			tab:Layout(true)
 		end)
 		paint()
 		tab:Layout()
@@ -1367,20 +1466,23 @@ function Tab:AddRightTabbox()
 	return self:_addTabbox("Right")
 end
 
-function Tab:Layout()
+function Tab:Layout(smooth)
+	self.Smooth = self.Smooth or smooth
 	if self.Queued then
 		return
 	end
 	self.Queued = true
 	task.defer(function()
 		self.Queued = false
+		local glide = self.Smooth
+		self.Smooth = false
 		if not Library.Unloaded then
-			self:_layout()
+			self:_layout(glide)
 		end
 	end)
 end
 
-function Tab:_layout()
+function Tab:_layout(smooth)
 	local window = self.Window
 	local pageWidth = window.Width - 36
 	local narrow = window.Width < SINGLE_COLUMN_WIDTH
@@ -1390,11 +1492,13 @@ function Tab:_layout()
 		local y = start
 		for _, group in column.Groups do
 			local section = group.Sections[group.Active]
-			group.Parts.Outline.Position = UDim2.fromOffset(0, y - start)
+			local duration = smooth and group.Placed and 0.22 or 0
+			group.Placed = true
+			animate(group.Parts.Outline, { Position = UDim2.fromOffset(0, y - start) }, duration)
 			group.Parts.Paint(accentAt(y + 8))
-			local height = section and section:_layout(columnWidth - 10, y + 8 + GROUP_HEADER) or 0
+			local height = section and section:_layout(columnWidth - 10, y + 8 + GROUP_HEADER, smooth) or 0
 			local total = GROUP_HEADER + height + GROUP_FOOTER
-			group.Parts.Outline.Size = UDim2.new(1, 0, 0, total)
+			animate(group.Parts.Outline, { Size = UDim2.new(1, 0, 0, total) }, duration)
 			y += total + GROUP_GAP
 		end
 		local used = math.max(y - start - GROUP_GAP, 0)
@@ -1430,7 +1534,7 @@ function Window:AddTab(title)
 	tab.Button = make("TextButton", { Name = title, Text = "", AutoButtonColor = false, Position = UDim2.fromOffset(self.TabOffset, 0), Size = UDim2.fromOffset(width, 26), Corner = 2, Theme = { BackgroundColor3 = "Outline" } }, self.TabBar)
 	tab.Face = make("Frame", { Position = UDim2.fromOffset(1, 1), Corner = 2 }, tab.Button)
 	tab.Label = label(tab.Button, title, 16, UDim2.new(), UDim2.new(1, 0, 0, 23), Enum.TextXAlignment.Center)
-	tab.Accent = make("Frame", { Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 0, 2), Corner = 1 }, tab.Button)
+	tab.Accent = make("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 1), Size = UDim2.fromOffset(0, 2), Corner = 1 }, tab.Button)
 	tab.AccentShade = gradient(tab.Accent, WHITE, WHITE)
 	self.TabOffset += width - 1
 	self.TabBar.CanvasSize = UDim2.fromOffset(self.TabOffset + 1, 0)
@@ -1466,14 +1570,17 @@ function Window:AddTab(title)
 	return tab
 end
 
-function Window:_paintTabs()
+function Window:_paintTabs(duration)
+	duration = duration or 0
 	for _, tab in self.TabList do
 		local active = tab == self.Current
-		tab.Face.BackgroundColor3 = Library.Theme[active and "Main" or "Background"]
-		tab.Face.Size = active and UDim2.new(1, -2, 1, 0) or UDim2.new(1, -2, 0, 21)
-		tab.Label.TextColor3 = Library.Theme[active and "Text" or "DimText"]
+		animate(tab.Face, {
+			BackgroundColor3 = Library.Theme[active and "Main" or "Background"],
+			Size = active and UDim2.new(1, -2, 0, 25) or UDim2.new(1, -2, 0, 21),
+		}, duration)
+		animate(tab.Label, { TextColor3 = Library.Theme[active and "Text" or "DimText"] }, duration)
 		themed[tab.Label] = { TextColor3 = active and "Text" or "DimText" }
-		tab.Accent.Visible = active
+		animate(tab.Accent, { Size = active and UDim2.new(1, -2, 0, 2) or UDim2.fromOffset(0, 2) }, duration)
 		tab.AccentShade.Color = ColorSequence.new(accentAt(0), accentAt(60))
 		tab.Page.Visible = active
 	end
@@ -1487,8 +1594,16 @@ function Window:SelectTab(tab)
 		return
 	end
 	closePopup()
+	local previous = self.Current
 	self.Current = tab
-	self:_paintTabs()
+	if previous and previous ~= tab then
+		self:_paintTabs(0.25)
+		local forward = table.find(self.TabList, tab) > table.find(self.TabList, previous)
+		tab.Page.Position = UDim2.fromOffset(forward and 28 or -28, 0)
+		animate(tab.Page, { Position = UDim2.new() }, 0.3)
+	else
+		self:_paintTabs()
+	end
 	tab:Layout()
 end
 
@@ -1526,9 +1641,11 @@ function Window:_resize()
 end
 
 local function accentFrame(parent, name)
-	local frame = make("Frame", { Name = name, BackgroundColor3 = BLACK, Corner = 4, Active = true }, parent)
+	local frame = make("Frame", { Name = name, BackgroundTransparency = 1, Active = true }, parent)
 	newScale(frame)
-	local edge = make("Frame", { Name = "Edge", Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), Corner = 4 }, frame)
+	local body = make("Frame", { Name = "Pop", BackgroundColor3 = BLACK, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(1, 1), Corner = 4 }, frame)
+	local pop = make("UIScale", {}, body)
+	local edge = make("Frame", { Name = "Edge", Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), Corner = 4 }, body)
 	local shade = make("UIGradient", { Rotation = 50 }, edge)
 	local function paint()
 		local stops = {}
@@ -1541,7 +1658,7 @@ local function accentFrame(parent, name)
 	themed[shade] = paint
 	paint()
 	local fill = make("Frame", { Name = "Fill", Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), Corner = 3, Theme = { BackgroundColor3 = "Main" } }, edge)
-	return frame, fill
+	return frame, fill, pop
 end
 
 local function makeDraggable(handle, frame, onMoved)
@@ -1549,6 +1666,7 @@ local function makeDraggable(handle, frame, onMoved)
 	trackDrag(handle, {
 		Start = function(position)
 			closePopup()
+			animate(frame, { Position = frame.Position }, 0)
 			startInput = position
 			startPosition = frame.Position
 		end,
@@ -1558,7 +1676,7 @@ local function makeDraggable(handle, frame, onMoved)
 			local size = frame.AbsoluteSize
 			local x = math.clamp(startPosition.X.Offset + delta.X, 60 - size.X, viewport.X - 60)
 			local y = math.clamp(startPosition.Y.Offset + delta.Y, 0, viewport.Y - 30)
-			frame.Position = UDim2.fromOffset(x, y)
+			animate(frame, { Position = UDim2.fromOffset(x, y) }, 0.06)
 			onMoved()
 		end,
 	})
@@ -1628,10 +1746,9 @@ function StatusGroup:AddBar(name, info)
 	local mark = make("Frame", { Name = "Limit", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(2, 13), Visible = false }, parts.Fill)
 	local bar = { Value = info.Value or 0, Max = info.Max or 100, Limit = info.Limit, Color = color }
 
-	local function draw()
+	local function draw(duration)
 		local fraction = bar.Max > 0 and math.clamp(bar.Value / bar.Max, 0, 1) or 0
-		fill.Size = UDim2.fromScale(fraction, 1)
-		fill.Visible = fraction > 0
+		animate(fill, { Size = UDim2.fromScale(fraction, 1) }, duration or 0)
 		cap.Visible = fraction > 0.01 and fraction < 1
 		percent.Text = math.floor(fraction * 100 + 0.5) .. "%"
 		amount.Text = info.ShowAmount and withCommas(bar.Value) .. " / " .. withCommas(bar.Max) or ""
@@ -1644,7 +1761,7 @@ function StatusGroup:AddBar(name, info)
 	function bar:Set(value, maximum)
 		self.Value = value
 		self.Max = maximum or self.Max
-		draw()
+		draw(0.35)
 	end
 	function bar:SetLimit(limit)
 		self.Limit = limit
@@ -1710,14 +1827,14 @@ end
 function StatusPanel:SetCollapsed(collapsed)
 	self.Collapsed = collapsed
 	self.Arrow.SetUp(not collapsed)
-	self:_layout()
+	self:_layout(self.Ready)
 end
 
 function StatusPanel:SetVisible(visible)
 	self.Frame.Visible = visible
 end
 
-function StatusPanel:_layout()
+function StatusPanel:_layout(smooth)
 	local y = 0
 	for _, group in self.Groups do
 		group.Y = y
@@ -1732,8 +1849,13 @@ function StatusPanel:_layout()
 	local available = (viewport.Y - topInset()) / Library.Scale - 16
 	local height = self.Collapsed and 30 or math.min(content + 50, available)
 	self.Scroll.CanvasSize = UDim2.fromOffset(0, content)
-	self.Page.Visible = not self.Collapsed
-	self.Frame.Size = UDim2.fromOffset(STATUS_WIDTH, height)
+	self.Height = height
+	if not self.Collapsed then
+		self.Page.Visible = true
+	end
+	animate(self.Frame, { Size = UDim2.fromOffset(STATUS_WIDTH, height) }, smooth and 0.25 or 0, function()
+		self.Page.Visible = not self.Collapsed
+	end)
 	if not self.Moved then
 		self.Frame.Position = UDim2.fromOffset(math.floor(viewport.X - (STATUS_WIDTH + 8) * Library.Scale), topInset() + 4)
 	end
@@ -1749,7 +1871,7 @@ function KeybindList:_row(index)
 		local frame = make("Frame", { Name = "Row", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 5 + (index - 1) * KEYBIND_ROW), Size = UDim2.new(1, 0, 0, KEYBIND_ROW) }, self.Body.Fill)
 		row = {
 			Frame = frame,
-			Light = make("Frame", { Name = "Light", Position = UDim2.fromOffset(4, 4), Size = UDim2.fromOffset(2, KEYBIND_ROW - 8), Corner = 1 }, frame),
+			Light = make("Frame", { Name = "Light", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 4, 0.5, 0), Size = UDim2.fromOffset(2, 0), Corner = 1 }, frame),
 			Name = label(frame, "", 14, UDim2.fromOffset(11, 0), UDim2.new()),
 			Mode = label(frame, "", 13, UDim2.new(), UDim2.new(), nil, "DimText"),
 			Key = label(frame, "", 14, UDim2.new(), UDim2.new(), Enum.TextXAlignment.Right),
@@ -1788,7 +1910,7 @@ function KeybindList:Refresh()
 	if margin < width + 16 then
 		for _, panel in Library.StatusPanels do
 			if not panel.Moved and viewport.X >= SIDE_BY_SIDE_WIDTH then
-				below = top + panel.Frame.Size.Y.Offset + 8
+				below = top + panel.Height + 8
 			end
 		end
 	end
@@ -1812,7 +1934,7 @@ function KeybindList:Refresh()
 			local token = on and "Text" or "DimText"
 			local accent = accentAt((index - 1) * KEYBIND_ROW)
 			row.Light.BackgroundColor3 = accent
-			row.Light.Visible = on
+			animate(row.Light, { Size = UDim2.fromOffset(2, on and KEYBIND_ROW - 8 or 0) }, 0.2)
 			row.Name.Text = more and ("+%d more"):format(extra) or option:GetName()
 			row.Name.Size = UDim2.new(1, -(modes + keys + 37), 1, 0)
 			row.Mode.Text = more and "" or option.Mode
@@ -1822,20 +1944,21 @@ function KeybindList:Refresh()
 			row.Key.Position = UDim2.new(1, -(keys + 8), 0, 0)
 			row.Key.Size = UDim2.new(0, keys + 2, 1, 0)
 			themed[row.Name] = { TextColor3 = token }
-			row.Name.TextColor3 = Library.Theme[token]
+			animate(row.Name, { TextColor3 = Library.Theme[token] }, 0.2)
 			themed[row.Key] = nil
-			row.Key.TextColor3 = on and mix(accent, WHITE, 0.25) or Library.Theme.SoftText
+			animate(row.Key, { TextColor3 = on and mix(accent, WHITE, 0.25) or Library.Theme.SoftText }, 0.2)
 		end
 	end
 
 	local height = KEYBIND_CHROME + count * KEYBIND_ROW
 	self.Body.Paint(accentAt(0))
-	self.Frame.Size = UDim2.fromOffset(width, height)
+	local glide = self.Frame.Visible and 0.25 or 0
+	animate(self.Frame, { Size = UDim2.fromOffset(width, height) }, glide)
 	self.Frame.Visible = self.Visible and count > 0 and (self.Moved or not (crowded and Library.Visible and #Library.Windows > 0))
 	if not self.Moved then
 		local x = below and viewport.X - width - 8 or 8
 		local y = below or math.max((viewport.Y - height) / 2, top)
-		self.Frame.Position = UDim2.fromOffset(math.floor(x * Library.Scale), math.floor(y * Library.Scale))
+		animate(self.Frame, { Position = UDim2.fromOffset(math.floor(x * Library.Scale), math.floor(y * Library.Scale)) }, glide)
 	end
 end
 
@@ -1856,6 +1979,7 @@ end
 
 local function rescale()
 	closePopup()
+	settle()
 	Library.Scale = automaticScale()
 	for instance in scales do
 		instance.Scale = Library.Scale
@@ -1868,9 +1992,27 @@ local function rescale()
 	end
 end
 
+function Window:_show(visible)
+	if self.Shown == visible then
+		return
+	end
+	self.Shown = visible
+	if visible then
+		if not self.Frame.Visible then
+			self.Pop.Scale = 0.88
+			self.Frame.Visible = true
+		end
+		animate(self.Pop, { Scale = 1 }, 0.3)
+	else
+		animate(self.Pop, { Scale = 0.88 }, 0.12, function()
+			self.Frame.Visible = false
+		end)
+	end
+end
+
 local function applyVisibility()
 	for _, window in Library.Windows do
-		window.Frame.Visible = Library.Visible
+		window:_show(Library.Visible)
 	end
 	if menuButton then
 		menuButton.Visible = UserInputService.PreferredInput == Enum.PreferredInput.Touch and #Library.Windows > 0
@@ -1992,8 +2134,10 @@ function Library:CreateWindow(info)
 		WantedHeight = info.Height or WINDOW_HEIGHT,
 	}, Window)
 
-	local frame, fill = accentFrame(root, "Window")
+	local frame, fill, pop = accentFrame(root, "Window")
 	window.Frame = frame
+	window.Pop = pop
+	frame.Visible = false
 	local handle = button(fill, UDim2.new(), UDim2.new(1, 0, 0, 24))
 	handle.Selectable = false
 	makeDraggable(handle, frame, function()
@@ -2009,7 +2153,7 @@ function Library:CreateWindow(info)
 	local border = make("Frame", { BackgroundColor3 = BLACK, Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), Corner = 3 }, outline)
 	local inner = make("Frame", { Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), Corner = 2, Theme = { BackgroundColor3 = "Background" } }, border)
 	local page = make("Frame", { Name = "PageOutline", Position = UDim2.fromOffset(7, 29), Size = UDim2.new(1, -14, 1, -36), Corner = 2, Theme = { BackgroundColor3 = "Outline" } }, inner)
-	window.Page = make("Frame", { Name = "Page", Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), Corner = 2, Theme = { BackgroundColor3 = "Main" } }, page)
+	window.Page = make("Frame", { Name = "Page", ClipsDescendants = true, Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), Corner = 2, Theme = { BackgroundColor3 = "Main" } }, page)
 	window.TabBar = make("ScrollingFrame", {
 		Name = "Tabs",
 		BackgroundTransparency = 1,
@@ -2077,6 +2221,7 @@ function Library:CreateStatusPanel(info)
 		collapsed = viewportSize().X / Library.Scale < WINDOW_WIDTH + STATUS_WIDTH * 2
 	end
 	panel:SetCollapsed(collapsed)
+	panel.Ready = true
 	for _, window in self.Windows do
 		window:_resize()
 	end
@@ -2116,7 +2261,7 @@ local toasts = {}
 local function layoutToasts()
 	local y = topInset() + 8
 	for _, toast in toasts do
-		TweenService:Create(toast.Frame, TweenInfo.new(0.15), { Position = UDim2.fromOffset(12, y) }):Play()
+		animate(toast.Frame, { Position = UDim2.fromOffset(12, y) }, 0.3)
 		y += (toast.Height + 6) * Library.Scale
 	end
 end
@@ -2155,7 +2300,10 @@ function Library:Notify(info, duration)
 		local index = table.find(toasts, toast)
 		if index then
 			table.remove(toasts, index)
-			discard(toast.Frame)
+			local away = UDim2.fromOffset(-(width + 12) * Library.Scale, toast.Frame.Position.Y.Offset)
+			animate(toast.Frame, { Position = away }, 0.2, function()
+				discard(toast.Frame)
+			end, Enum.EasingStyle.Quad)
 			layoutToasts()
 		end
 	end)
@@ -2178,10 +2326,18 @@ function Library:SetScale(multiplier)
 	end
 end
 
+function Library:SetAnimations(enabled)
+	self.Animations = enabled
+	if not enabled then
+		settle()
+	end
+end
+
 function Library:SetTheme(changes)
 	for key, value in changes do
 		self.Theme[key] = value
 	end
+	settle()
 	for instance, entry in themed do
 		if type(entry) == "function" then
 			entry()
@@ -2343,6 +2499,13 @@ function Library:BuildMenuSection(tab)
 	}):OnChanged(function(visible)
 		list:SetVisible(visible)
 	end)
+	section:AddToggle("SmoothAnimations", {
+		Text = "Smooth animations",
+		Default = self.Animations,
+		Callback = function(enabled)
+			self:SetAnimations(enabled)
+		end,
+	})
 	section:AddDropdown("MenuSize", {
 		Text = "Menu size",
 		Values = { "75%", "100%", "125%", "150%" },
@@ -2379,9 +2542,17 @@ function Library:Unload()
 	for _, callback in unloadCallbacks do
 		task.spawn(callback)
 	end
+	for _, running in tweens do
+		for _, entry in running do
+			entry.Tween:Cancel()
+		end
+	end
+	tweens = {}
 	if screen then
 		screen:Destroy()
 	end
+	table.clear(themed)
+	table.clear(scales)
 end
 
 return Library

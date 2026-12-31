@@ -50,7 +50,7 @@ See `Example.lua` for every control.
 
 | Part | What it adds |
 |---|---|
-| `Library:BuildMenuSection(tab)` | Menu key, unload key, keybind list switch, menu size, Unload button |
+| `Library:BuildMenuSection(tab)` | Menu key, unload key, keybind list switch, animations, menu size, Unload button |
 | `ThemeManager:ApplyToTab(tab)` | 9 built-in themes, color pickers, custom themes, a default theme |
 | `SaveManager:BuildConfigSection(tab)` | Create, load, overwrite, delete and autoload configs |
 
@@ -65,6 +65,12 @@ A small panel on the left shows each key, its mode, and which ones are on. `Buil
 - Drag it by its title. Keys set to None are left out.
 - `AddKeyPicker("Id", { Text = "Name in the list" })` changes its name, and `NoUI = true` hides it.
 - It starts off on phones.
+
+## Animations
+
+![The menu moving](preview-animations.gif)
+
+On by default, with a switch in `BuildMenuSection`. Turn them off in code with `Library:SetAnimations(false)`. They start off for players who use Roblox's reduced motion setting.
 
 Right Shift hides the menu. On phones there is a Menu button.
 

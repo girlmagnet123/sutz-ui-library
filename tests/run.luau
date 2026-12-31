@@ -118,14 +118,14 @@ fire(find(s.Gui, "Apply").Parent.Parent.Parent, "Activated") task.wait(0.02)
 check("notification shows", find(popup(), "Applied") ~= nil)
 local frame = L.Windows[1].Frame
 local start = frame.Position
-local handle = frame.Edge.Fill.Button
+local handle = frame.Pop.Edge.Fill.Button
 press(s, handle, V3.new(700, 200, 0), V3.new(760, 230, 0))
 check("window drags", frame.Position.X.Offset == start.X.Offset + 60 and frame.Position.Y.Offset == start.Y.Offset + 30)
 press(s, handle, V3.new(700, 200, 0), V3.new(9000, 9000, 0))
 check("window stays reachable", frame.Position.X.Offset <= 1860 and frame.Position.Y.Offset <= 1050)
 L:SetTheme({ Accents = { roblox.Color3.fromHex("33c4ff"), roblox.Color3.fromHex("5fff5f") } }) task.wait(0.02)
 frame.Position = start harness.dump(s, "tests/_theme.json")
-fire(L.StatusPanels[1].Frame.Edge.Fill:GetChildren()[1], "Activated")
+fire(L.StatusPanels[1].Frame.Pop.Edge.Fill:GetChildren()[1], "Activated")
 L.StatusPanels[1]:SetCollapsed(true) check("status collapses", L.StatusPanels[1].Frame.Size.Y.Offset == 30)
 local gone = false L:OnUnload(function() gone = true end)
 L:Unload() L:Unload()
@@ -152,6 +152,79 @@ for name, v in { phone = V2.new(844, 390), portrait = V2.new(390, 844), laptop =
 end
 end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
 if not ok then failed += 1 print("ERROR", problem) end
+local moved, moveTrouble = xpcall(function()
+	local m = harness.load(V2.new(1920, 1080), "KeyboardAndMouse")
+	local lib, opt, tog = m.Library, m.Library.Options, m.Library.Toggles
+	local window = lib.Windows[1]
+	local popups = m.Gui.SutzUI.Popups
+	local function run(seconds) for _ = 1, math.ceil(seconds / 0.02) do harness.step(0.02) end end
+	local function count() local n = 0 for _ in harness.Playing do n += 1 end return n end
+	harness.Hold = true
+
+	local fill = opt.CrosshairSize.Element.Frame:FindFirstChildOfClass("TextButton").Outline.Fill.Value
+	opt.CrosshairSize:SetValue(87) harness.step(0.03)
+	check("slider glides", opt.CrosshairSize.Value == 87 and fill.Size.X.Scale > 0.07 and fill.Size.X.Scale < 0.87, fill.Size)
+	run(0.3) check("slider lands", math.abs(fill.Size.X.Scale - 0.87) < 0.001)
+
+	local light = tog.CenterDot.Element.Frame.Box.Outline.Fill
+	for _ = 1, 7 do tog.CenterDot:SetValue(not tog.CenterDot.Value) harness.step(0.03) end
+	run(0.5)
+	check("toggle spam ends right", tog.CenterDot.Value and light.On.BackgroundTransparency == 0 and light.Tick.UIScale.Scale == 1)
+
+	lib:Toggle() harness.step(0.04)
+	check("window shrinks before hiding", window.Frame.Visible and window.Pop.Scale < 1)
+	lib:Toggle() run(0.5)
+	check("reopen while closing", window.Frame.Visible and window.Pop.Scale == 1)
+	lib:Toggle() run(0.3) check("window hides", not window.Frame.Visible)
+	lib:Toggle() run(0.5) check("window returns", window.Frame.Visible and window.Pop.Scale == 1)
+
+	window:SelectTab("Settings") harness.step(0.04)
+	check("page slides", window.Current.Page.Position.X.Offset > 0)
+	window:SelectTab("Player") harness.step(0.04) window:SelectTab("Visuals") run(0.5)
+	local shown = 0
+	for _, t in window.TabList do if t.Page.Visible then shown += 1 end end
+	check("fast tab switching", shown == 1 and window.Current.Title == "Visuals" and window.Current.Page.Position.X.Offset == 0)
+
+	local below = tog.CustomCharacter.Element.Frame
+	local y = below.Position.Y.Offset
+	tog.Trail:SetValue(false) task.wait(0.02) harness.step(0.03)
+	check("rows glide", below.Position.Y.Offset < y and below.Position.Y.Offset > y - 32, below.Position)
+	run(0.5) check("rows land", below.Position.Y.Offset == y - 32, below.Position)
+	tog.Trail:SetValue(true) task.wait(0.02) run(0.5)
+
+	local field = opt.Character.Element.Frame:FindFirstChildOfClass("TextButton")
+	local parts = opt.Parts.Element.Frame:FindFirstChildOfClass("TextButton")
+	fire(field, "Activated") harness.step(0.04)
+	local menu = find(popups, "Wizard")
+	check("dropdown unrolls", menu ~= nil and popups.Button.Box.Size.Y.Offset < 64)
+	fire(popups.Button, "Activated") harness.step(0.02)
+	fire(parts, "Activated") run(0.5)
+	check("swap dropdowns", find(popups, "Wizard") == nil and find(popups, "Legs") ~= nil)
+	lib:SetTheme({ Text = roblox.Color3.fromHex("ff00ff") }) run(0.5)
+	fire(popups.Button, "Activated") run(0.5) check("dropdown removed", find(popups, "Legs") == nil)
+
+	tog.CenterDot:SetValue(false) harness.step(0.02)
+	lib:SetTheme({ Text = roblox.Color3.fromHex("ffffff"), SoftText = roblox.Color3.fromHex("112233") }) task.wait(0.02) run(0.5)
+	check("theme change mid-animation", tog.CenterDot.TextLabel.TextColor3:ToHex() == "112233", tog.CenterDot.TextLabel.TextColor3:ToHex())
+
+	local panel = lib.StatusPanels[1]
+	panel:SetCollapsed(true) harness.step(0.04)
+	check("panel folds", panel.Page.Visible and panel.Frame.Size.Y.Offset > 30)
+	panel:SetCollapsed(false) run(0.5) check("panel reopens", panel.Page.Visible and panel.Frame.Size.Y.Offset == panel.Height)
+
+	lib:Notify("One", 0.05) harness.step(0.02) task.wait(0.1) run(0.6)
+	check("notification leaves", find(popups, "One") == nil)
+
+	tog.SmoothAnimations:SetValue(false)
+	check("animations off finishes all", count() == 0)
+	opt.CrosshairSize:SetValue(10) lib:Toggle(false)
+	check("animations off is instant", count() == 0 and math.abs(fill.Size.X.Scale - 0.1) < 0.001 and not window.Frame.Visible)
+	tog.SmoothAnimations:SetValue(true) lib:Toggle(true) harness.step(0.04)
+	tog.CenterDot:SetValue(true) fire(field, "Activated")
+	lib:Unload() check("unload mid-animation", count() == 0 and m.Gui:FindFirstChild("SutzUI") == nil)
+	harness.Hold = false
+end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
+if not moved then failed += 1 harness.Hold = false print("ERROR", moveTrouble) end
 local listed, listTrouble = xpcall(function()
 	local k = harness.load(V2.new(1920, 1080), "KeyboardAndMouse")
 	local lib, opt, tog = k.Library, k.Library.Options, k.Library.Toggles
@@ -168,15 +241,15 @@ local listed, listTrouble = xpcall(function()
 	check("keybind list shows", list.Frame.Visible and row("Quest Arrows") and row("Screenshot key"))
 	check("menu keys hidden from list", not row("Menu key") and not row("Unload key"))
 	check("list clear of window", not overlap(list.Frame, lib.Windows[1].Frame) and list.Frame.TestPosition.X >= 0)
-	check("linked toggle lit", row("Quest Arrows").Light.Visible and opt.QuestArrowKey:GetState())
+	check("linked toggle lit", row("Quest Arrows").Light.Size.Y.Offset > 0 and opt.QuestArrowKey:GetState())
 	tog.QuestArrows:SetValue(false) task.wait(0.02)
-	check("mouse toggle updates list and state", not row("Quest Arrows").Light.Visible and not opt.QuestArrowKey:GetState())
+	check("mouse toggle updates list and state", row("Quest Arrows").Light.Size.Y.Offset == 0 and not opt.QuestArrowKey:GetState())
 	key(k, "Q") task.wait(0.02)
-	check("key lights list", row("Quest Arrows").Light.Visible and tog.QuestArrows.Value)
+	check("key lights list", row("Quest Arrows").Light.Size.Y.Offset > 0 and tog.QuestArrows.Value)
 	opt.ScreenshotKey:SetValue("H", "Hold") key(k, "H") task.wait(0.02)
-	check("hold lights", row("Screenshot key").Light.Visible and row("Screenshot key").Key.Text == "H" and row("Screenshot key").Mode.Text == "Hold")
+	check("hold lights", row("Screenshot key").Light.Size.Y.Offset > 0 and row("Screenshot key").Key.Text == "H" and row("Screenshot key").Mode.Text == "Hold")
 	key(k, "H", false, true) task.wait(0.02)
-	check("release goes dark", not row("Screenshot key").Light.Visible)
+	check("release goes dark", row("Screenshot key").Light.Size.Y.Offset == 0)
 	harness.dump(k, "tests/_keybinds.json")
 	key(k, "RightShift") task.wait(0.02)
 	check("list stays when menu hides", list.Frame.Visible and not lib.Windows[1].Frame.Visible)
@@ -192,7 +265,7 @@ local listed, listTrouble = xpcall(function()
 	check("long list fits", f.TestPosition.Y >= 0 and f.TestPosition.Y + f.TestSize.Y <= 1080)
 	local last = list.Rows[#list.Rows].Name.Text
 	check("long list counts the rest", last == ("+%d more"):format(71 - #list.Rows + 1), last)
-	local handle = f:FindFirstChild("Edge").Fill.Button
+	local handle = f.Pop.Edge.Fill.Button
 	press(k, handle, V3.new(20, 300, 0), V3.new(120, 300, 0))
 	check("list drags", list.Moved)
 	lib:Notify("Short", 0.05) lib:Notify("Shorter", 0.1)

@@ -70,6 +70,8 @@ local function scaleOf(instance)
 	return child and child.Scale or 1
 end
 
+local known = nil
+
 local function absolute(instance)
 	local parent = instance.Parent
 	if parent == nil or not parent:IsA("GuiObject") then
@@ -81,7 +83,12 @@ local function absolute(instance)
 		end
 		return Vector2.new(), harness.Viewport, 1
 	end
-	local parentPosition, parentSize, parentScale = absolute(parent)
+	local parentPosition, parentSize, parentScale
+	if known then
+		parentPosition, parentSize, parentScale = known[1], known[2], known[3]
+	else
+		parentPosition, parentSize, parentScale = absolute(parent)
+	end
 	local own = scaleOf(instance)
 	local s = parentScale * own
 	local size = Vector2.new(parentSize.X * instance.Size.X.Scale * own + instance.Size.X.Offset * s, parentSize.Y * instance.Size.Y.Scale * own + instance.Size.Y.Offset * s)
@@ -125,12 +132,63 @@ function harness.load(viewport, preferred, files)
 	end
 	local workspace = { CurrentCamera = camera, Signals = {}, GetPropertyChangedSignal = camera.GetPropertyChangedSignal }
 	local tween = {}
-	function tween:Create(instance, _, goal)
-		return { Play = function()
+	harness.Playing = {}
+	harness.Hold = false
+	local function ease(style, t)
+		if style == Enum.EasingStyle.Back then
+			local u = t - 1
+			return 1 + 2.70158 * u ^ 3 + 1.70158 * u ^ 2
+		elseif style == Enum.EasingStyle.Quad then
+			return 1 - (1 - t) ^ 2
+		end
+		return 1 - (1 - t) ^ 5
+	end
+	function tween:Create(instance, info, goal)
+		local item = { Completed = newSignal(), Time = 0, Length = info[1] }
+		local from = {}
+		local function set(alpha)
 			for key, value in goal do
-				instance[key] = value
+				if alpha >= 1 then
+					instance[key] = value
+				elseif type(value) == "number" then
+					instance[key] = from[key] + (value - from[key]) * alpha
+				else
+					instance[key] = from[key]:Lerp(value, alpha)
+				end
 			end
-		end }
+		end
+		function item:Step(delta)
+			self.Time = math.min(self.Time + delta, self.Length)
+			local finished = self.Time >= self.Length
+			set(finished and 1 or ease(info[2], self.Time / self.Length))
+			if finished then
+				harness.Playing[self] = nil
+				self.Completed:Fire()
+			end
+		end
+		function item:Play()
+			for key in goal do
+				from[key] = instance[key]
+			end
+			harness.Playing[self] = true
+			if not harness.Hold then
+				self:Step(self.Length)
+			end
+		end
+		function item:Cancel()
+			if harness.Playing[self] then
+				harness.Playing[self] = nil
+				self.Completed:Fire()
+			end
+		end
+		return item
+	end
+	function harness.step(delta)
+		for item in table.clone(harness.Playing) do
+			if harness.Playing[item] then
+				item:Step(delta)
+			end
+		end
 	end
 	local http = {}
 	function http:JSONEncode(value)
@@ -222,12 +280,16 @@ function harness.dump(session, file)
 	local function color(value)
 		return { math.floor(value.R * 255 + 0.5), math.floor(value.G * 255 + 0.5), math.floor(value.B * 255 + 0.5) }
 	end
-	local function visit(instance, clip, rotation)
+	local function visit(instance, clip, above)
+		local here = above
 		if instance:IsA("GuiObject") then
 			if not instance.Visible then
 				return
 			end
+			known = above
 			local position, size, s = absolute(instance)
+			known = nil
+			here = { position, size, s }
 			local node = { class = instance.ClassName, x = position.X, y = position.Y, w = size.X, h = size.Y, clip = clip, scale = s, rot = instance.Rotation, alpha = 1 - instance.BackgroundTransparency, color = color(instance.BackgroundColor3) }
 			local corner = instance:FindFirstChildOfClass("UICorner")
 			node.radius = corner and corner.CornerRadius.Offset * s or 0
@@ -254,8 +316,9 @@ function harness.dump(session, file)
 				node.trunc = instance.TextTruncate.Name ~= "None"
 			end
 			table.insert(out, node)
-			if instance.ClassName == "ScrollingFrame" then
-				clip = { position.X, position.Y, position.X + size.X, position.Y + size.Y }
+			if instance.ClassName == "ScrollingFrame" or instance.ClipsDescendants then
+				local own = { position.X, position.Y, position.X + size.X, position.Y + size.Y }
+				clip = clip and { math.max(clip[1], own[1]), math.max(clip[2], own[2]), math.min(clip[3], own[3]), math.min(clip[4], own[4]) } or own
 			end
 		end
 		local children = instance:GetChildren()
@@ -274,7 +337,7 @@ function harness.dump(session, file)
 			return a[3] < b[3]
 		end)
 		for _, entry in order do
-			visit(entry[1], clip)
+			visit(entry[1], clip, here)
 		end
 	end
 	visit(session.Gui, nil)

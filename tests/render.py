@@ -37,7 +37,7 @@ def run(src,out,bg=(70,80,95)):
             if n['rot']:
                 pad=max(iw,ih);bm=Image.new('L',(iw+2*pad,ih+2*pad),0);bm.paste(m,(pad,pad));bm=bm.rotate(-n['rot'],Image.BICUBIC);fill=Image.new('RGB',bm.size,tuple(n['color']));m=bm;px0-=pad;py0-=pad
             if clip:
-                c=Image.new('L',m.size,0);ImageDraw.Draw(c).rectangle((clip[0]*S-px0,clip[1]*S-py0,clip[2]*S-px0-1,clip[3]*S-py0-1),fill=255)
+                c=Image.new('L',m.size,0);clip[2]>clip[0] and clip[3]>clip[1] and ImageDraw.Draw(c).rectangle((clip[0]*S-px0,clip[1]*S-py0,clip[2]*S-px0-1,clip[3]*S-py0-1),fill=255)
                 from PIL import ImageChops;m=ImageChops.multiply(m,c)
             im.paste(fill,(px0,py0),m)
         if n.get('text'):
@@ -53,8 +53,8 @@ def run(src,out,bg=(70,80,95)):
                 dr.text((xx,yy+lh/2),l,font=f,fill=tuple(n['textColor'])+(255,),anchor='lm',stroke_width=max(1,round(S*.8)),stroke_fill=(0,0,0,215));yy+=lh
             a=t.getchannel('A')
             if clip:
-                c=Image.new('L',t.size,0);ox,oy=round(x)-4,round(y)-4;ImageDraw.Draw(c).rectangle((clip[0]*S-ox,clip[1]*S-oy,clip[2]*S-ox-1,clip[3]*S-oy-1),fill=255)
+                c=Image.new('L',t.size,0);ox,oy=round(x)-4,round(y)-4;clip[2]>clip[0] and clip[3]>clip[1] and ImageDraw.Draw(c).rectangle((clip[0]*S-ox,clip[1]*S-oy,clip[2]*S-ox-1,clip[3]*S-oy-1),fill=255)
                 from PIL import ImageChops;a=ImageChops.multiply(a,c)
             im.paste(t.convert('RGB'),(round(x)-4,round(y)-4),a)
     im.resize((W,H),1).save(out) if len(sys.argv)<4 else im.save(out)
-run(sys.argv[1],sys.argv[2])
+if __name__=='__main__':run(sys.argv[1],sys.argv[2])
