@@ -50,13 +50,21 @@ See `Example.lua` for every control.
 
 | Part | What it adds |
 |---|---|
-| `Library:BuildMenuSection(tab)` | Menu key, unload key, menu size, Unload button |
+| `Library:BuildMenuSection(tab)` | Menu key, unload key, keybind list switch, menu size, Unload button |
 | `ThemeManager:ApplyToTab(tab)` | 9 built-in themes, color pickers, custom themes, a default theme |
 | `SaveManager:BuildConfigSection(tab)` | Create, load, overwrite, delete and autoload configs |
 
 - `SaveManager:SetIgnoreIndexes({ "Id" })` leaves a control out of configs.
 - `Library:OnUnload(fn)` runs when the menu unloads. Stop your own loops and undo your changes there, or check `Library.Unloaded`.
 - Files are saved only where `writefile` exists. Without it, configs and themes last until you leave.
+
+## Keybind list
+
+A small panel on the left shows each key, its mode, and which ones are on. `BuildMenuSection` adds it for you, or call `Library:CreateKeybindList()` yourself.
+
+- Drag it by its title. Keys set to None are left out.
+- `AddKeyPicker("Id", { Text = "Name in the list" })` changes its name, and `NoUI = true` hides it.
+- It starts off on phones.
 
 Right Shift hides the menu. On phones there is a Menu button.
 

@@ -87,7 +87,7 @@ key(s, "Q") check("keybind flips toggle", T.QuestArrows.Value == not arrows)
 key(s, "Q", true) check("typing does not trigger keybind", T.QuestArrows.Value == not arrows)
 local clicks = 0 O.ScreenshotKey:OnClick(function() clicks += 1 end)
 key(s, "P") key(s, "P") check("press mode", clicks == 2)
-fire(find(s.Gui, "P").Parent.Parent.Parent, "Activated") key(s, "RightShift")
+fire(find(L.Windows[1].Frame, "P").Parent.Parent.Parent, "Activated") key(s, "RightShift")
 check("rebind takes the key", O.ScreenshotKey.Value == "RightShift" and L.Visible)
 O.ScreenshotKey:SetValue("P")
 key(s, "RightShift") check("toggle key hides", not L.Visible) key(s, "RightShift")
@@ -152,6 +152,76 @@ for name, v in { phone = V2.new(844, 390), portrait = V2.new(390, 844), laptop =
 end
 end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
 if not ok then failed += 1 print("ERROR", problem) end
+local listed, listTrouble = xpcall(function()
+	local k = harness.load(V2.new(1920, 1080), "KeyboardAndMouse")
+	local lib, opt, tog = k.Library, k.Library.Options, k.Library.Toggles
+	local list = lib.KeybindList
+	local function row(name)
+		for _, r in list.Rows do
+			if r.Frame.Visible and r.Name.Text == name then return r end
+		end
+	end
+	local function overlap(x, y)
+		local a, b, c, d = x.TestPosition, x.TestSize, y.TestPosition, y.TestSize
+		return a.X < c.X + d.X and c.X < a.X + b.X and a.Y < c.Y + d.Y and c.Y < a.Y + b.Y
+	end
+	check("keybind list shows", list.Frame.Visible and row("Quest Arrows") and row("Screenshot key"))
+	check("menu keys hidden from list", not row("Menu key") and not row("Unload key"))
+	check("list clear of window", not overlap(list.Frame, lib.Windows[1].Frame) and list.Frame.TestPosition.X >= 0)
+	check("linked toggle lit", row("Quest Arrows").Light.Visible and opt.QuestArrowKey:GetState())
+	tog.QuestArrows:SetValue(false) task.wait(0.02)
+	check("mouse toggle updates list and state", not row("Quest Arrows").Light.Visible and not opt.QuestArrowKey:GetState())
+	key(k, "Q") task.wait(0.02)
+	check("key lights list", row("Quest Arrows").Light.Visible and tog.QuestArrows.Value)
+	opt.ScreenshotKey:SetValue("H", "Hold") key(k, "H") task.wait(0.02)
+	check("hold lights", row("Screenshot key").Light.Visible and row("Screenshot key").Key.Text == "H" and row("Screenshot key").Mode.Text == "Hold")
+	key(k, "H", false, true) task.wait(0.02)
+	check("release goes dark", not row("Screenshot key").Light.Visible)
+	harness.dump(k, "tests/_keybinds.json")
+	key(k, "RightShift") task.wait(0.02)
+	check("list stays when menu hides", list.Frame.Visible and not lib.Windows[1].Frame.Visible)
+	key(k, "RightShift")
+	opt.ScreenshotKey:SetValue("None") task.wait(0.02)
+	check("cleared key leaves list", not row("Screenshot key"))
+	tog.ShowKeybinds:SetValue(false) check("list turns off", not list.Frame.Visible)
+	tog.ShowKeybinds:SetValue(true) check("list turns on", list.Frame.Visible)
+	local many = lib.Windows[1].Tabs.World:AddLeftGroupbox("Many")
+	for i = 1, 70 do many:AddLabel("Bind " .. i):AddKeyPicker("Bind" .. i, { Default = "Z" }) end
+	task.wait(0.02)
+	local f = list.Frame
+	check("long list fits", f.TestPosition.Y >= 0 and f.TestPosition.Y + f.TestSize.Y <= 1080)
+	local last = list.Rows[#list.Rows].Name.Text
+	check("long list counts the rest", last == ("+%d more"):format(71 - #list.Rows + 1), last)
+	local handle = f:FindFirstChild("Edge").Fill.Button
+	press(k, handle, V3.new(20, 300, 0), V3.new(120, 300, 0))
+	check("list drags", list.Moved)
+	lib:Notify("Short", 0.05) lib:Notify("Shorter", 0.1)
+	lib:Unload()
+	check("notify after unload is ignored", pcall(lib.Notify, lib, "Late"))
+	task.wait(0.2)
+
+	for name, v in { phone = V2.new(844, 390), portrait = V2.new(390, 844), laptop = V2.new(1366, 768), small = V2.new(1024, 600) } do
+		local p = harness.load(v, (name == "phone" or name == "portrait") and "Touch" or "KeyboardAndMouse")
+		local l, w = p.Library.KeybindList.Frame, p.Library.Windows[1].Frame
+		if name == "phone" or name == "portrait" then
+			check(name .. " list off by default", not l.Visible)
+			p.Library.Toggles.ShowKeybinds:SetValue(true)
+		end
+		local function clear()
+			return not l.Visible or not (overlap(l, p.Library.StatusPanels[1].Frame) or (w.Visible and overlap(l, w)))
+		end
+		task.wait(0.02)
+		check(name .. " list clear", clear(), `{l.TestPosition} {l.TestSize}`)
+		harness.dump(p, "tests/_keybinds_" .. name .. ".json")
+		p.Library.StatusPanels[1]:SetCollapsed(false) task.wait(0.02)
+		check(name .. " list clear with panel open", clear())
+		p.Library.StatusPanels[1]:SetCollapsed(true)
+		p.Library:Toggle(false) task.wait(0.02)
+		check(name .. " list shows with menu closed", l.Visible and clear())
+		p.Library:Unload()
+	end
+end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
+if not listed then failed += 1 print("ERROR", listTrouble) end
 local good, trouble = xpcall(function()
 	local disk = {}
 	local function start(files)

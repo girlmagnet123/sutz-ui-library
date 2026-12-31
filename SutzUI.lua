@@ -18,9 +18,12 @@ local WINDOW_HEIGHT = 600
 local SINGLE_COLUMN_WIDTH = 430
 local STATUS_WIDTH = 279
 local SIDE_BY_SIDE_WIDTH = 800
+local KEYBIND_ROW = 18
+local KEYBIND_CHROME = 46
+local KEYBIND_NAME_WIDTH = 140
 
 local Library = {
-	Version = "0.2.0",
+	Version = "0.3.0",
 	Toggles = {},
 	Options = {},
 	Windows = {},
@@ -54,6 +57,21 @@ local conditional = {}
 local openPopup
 local screen, root, popupLayer, tooltip, menuButton
 local pickingKey
+local keyPickers = {}
+local keybindsQueued = false
+
+local function keybindsChanged()
+	if keybindsQueued then
+		return
+	end
+	keybindsQueued = true
+	task.defer(function()
+		keybindsQueued = false
+		if Library.KeybindList and not Library.Unloaded then
+			Library.KeybindList:Refresh()
+		end
+	end)
+end
 
 local function connect(signal, callback)
 	local connection = signal:Connect(callback)
@@ -622,6 +640,14 @@ local function addonHost(element, host)
 		option.Mode = info.Mode or "Toggle"
 		option.State = false
 		option.ClickListeners = {}
+		option.Hidden = info.NoUI == true
+		local synced = info.SyncToggle and host.SetValue ~= nil
+		if synced then
+			table.insert(host.Listeners, keybindsChanged)
+		end
+		function option:GetName()
+			return info.Text or (host.TextLabel and host.TextLabel.Text) or tostring(id)
+		end
 		local width = 28
 		local parts = box(element.Frame, reserve(width), UDim2.fromOffset(width, 15), "TextButton")
 		local text = label(parts.Fill, "", 13, UDim2.new(), UDim2.fromScale(1, 1), Enum.TextXAlignment.Center)
@@ -641,6 +667,7 @@ local function addonHost(element, host)
 			self.Value = typeof(value) == "EnumItem" and value.Name or value
 			self.Mode = mode or self.Mode
 			display(self.Value)
+			keybindsChanged()
 			for _, callback in self.Listeners do
 				task.spawn(callback, self.Value)
 			end
@@ -650,11 +677,17 @@ local function addonHost(element, host)
 			return self
 		end
 		function option:GetState()
-			return self.Mode == "Always" or self.State
+			if self.Mode == "Always" then
+				return true
+			elseif synced then
+				return host.Value
+			end
+			return self.State
 		end
 		function option:SetState(state)
 			self.State = state
-			if info.SyncToggle and host.SetValue then
+			keybindsChanged()
+			if synced then
 				host:SetValue(state)
 			end
 			for _, callback in self.ClickListeners do
@@ -668,11 +701,7 @@ local function addonHost(element, host)
 			if self.Mode == "Hold" then
 				self:SetState(began)
 			elseif began and self.Mode == "Toggle" then
-				local current = self.State
-				if info.SyncToggle and host.SetValue then
-					current = host.Value
-				end
-				self:SetState(not current)
+				self:SetState(not self:GetState())
 			elseif began and self.Mode == "Press" then
 				self:SetState(true)
 				self.State = false
@@ -691,6 +720,8 @@ local function addonHost(element, host)
 
 		display(option.Value)
 		register(Library.Options, id, option)
+		table.insert(keyPickers, option)
+		keybindsChanged()
 		return host
 	end
 
@@ -1146,6 +1177,9 @@ function Section:AddButton(info, callback)
 				confirming = true
 				text.Text = "Are you sure?"
 				task.delay(1.5, function()
+					if Library.Unloaded then
+						return
+					end
 					confirming = false
 					text.Text = entry.Text
 				end)
@@ -1485,6 +1519,7 @@ function Window:_resize()
 		local y = math.max((viewport.Y - self.Height) / 2, top)
 		self.Frame.Position = UDim2.fromOffset(math.floor(x * Library.Scale), math.floor(y * Library.Scale))
 	end
+	keybindsChanged()
 	for _, tab in self.TabList do
 		tab:Layout()
 	end
@@ -1702,6 +1737,115 @@ function StatusPanel:_layout()
 	if not self.Moved then
 		self.Frame.Position = UDim2.fromOffset(math.floor(viewport.X - (STATUS_WIDTH + 8) * Library.Scale), topInset() + 4)
 	end
+	keybindsChanged()
+end
+
+local KeybindList = {}
+KeybindList.__index = KeybindList
+
+function KeybindList:_row(index)
+	local row = self.Rows[index]
+	if not row then
+		local frame = make("Frame", { Name = "Row", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 5 + (index - 1) * KEYBIND_ROW), Size = UDim2.new(1, 0, 0, KEYBIND_ROW) }, self.Body.Fill)
+		row = {
+			Frame = frame,
+			Light = make("Frame", { Name = "Light", Position = UDim2.fromOffset(4, 4), Size = UDim2.fromOffset(2, KEYBIND_ROW - 8), Corner = 1 }, frame),
+			Name = label(frame, "", 14, UDim2.fromOffset(11, 0), UDim2.new()),
+			Mode = label(frame, "", 13, UDim2.new(), UDim2.new(), nil, "DimText"),
+			Key = label(frame, "", 14, UDim2.new(), UDim2.new(), Enum.TextXAlignment.Right),
+		}
+		self.Rows[index] = row
+	end
+	return row
+end
+
+function KeybindList:Refresh()
+	local shown = {}
+	for _, option in keyPickers do
+		local current = option.Id == nil or Library.Options[option.Id] == option
+		if current and not option.Hidden and option.Value ~= "None" then
+			table.insert(shown, option)
+		end
+	end
+
+	local viewport = viewportSize() / Library.Scale
+	local top = topInset() / Library.Scale + 4
+	local names, modes, keys = 0, 0, 0
+	for _, option in shown do
+		names = math.max(names, textWidth(option:GetName(), 14))
+		modes = math.max(modes, textWidth(option.Mode, 13))
+		keys = math.max(keys, textWidth(option.Value, 14))
+	end
+	local width = math.max(math.min(names, KEYBIND_NAME_WIDTH) + modes + keys + 66, 150)
+
+	local margin = math.huge
+	for _, window in Library.Windows do
+		if not window.Moved then
+			margin = math.min(margin, window.Frame.Position.X.Offset / Library.Scale)
+		end
+	end
+	local below
+	if margin < width + 16 then
+		for _, panel in Library.StatusPanels do
+			if not panel.Moved and viewport.X >= SIDE_BY_SIDE_WIDTH then
+				below = top + panel.Frame.Size.Y.Offset + 8
+			end
+		end
+	end
+
+	local space = viewport.Y - (below or top) - KEYBIND_CHROME - 8
+	local fits = math.max(math.floor(space / KEYBIND_ROW), 0)
+	local count = math.min(#shown, fits)
+	local crowded = margin < width + 16 and (not below or count < #shown)
+	local extra = #shown - count
+	if extra > 0 and count > 0 then
+		extra += 1
+	end
+
+	for index = 1, math.max(#self.Rows, count) do
+		local row = self:_row(index)
+		row.Frame.Visible = index <= count
+		if index <= count then
+			local option = shown[index]
+			local more = extra > 0 and index == count
+			local on = not more and option:GetState()
+			local token = on and "Text" or "DimText"
+			local accent = accentAt((index - 1) * KEYBIND_ROW)
+			row.Light.BackgroundColor3 = accent
+			row.Light.Visible = on
+			row.Name.Text = more and ("+%d more"):format(extra) or option:GetName()
+			row.Name.Size = UDim2.new(1, -(modes + keys + 37), 1, 0)
+			row.Mode.Text = more and "" or option.Mode
+			row.Mode.Position = UDim2.new(1, -(modes + keys + 18), 0, 0)
+			row.Mode.Size = UDim2.new(0, modes + 2, 1, 0)
+			row.Key.Text = more and "" or option.Value
+			row.Key.Position = UDim2.new(1, -(keys + 8), 0, 0)
+			row.Key.Size = UDim2.new(0, keys + 2, 1, 0)
+			themed[row.Name] = { TextColor3 = token }
+			row.Name.TextColor3 = Library.Theme[token]
+			themed[row.Key] = nil
+			row.Key.TextColor3 = on and mix(accent, WHITE, 0.25) or Library.Theme.SoftText
+		end
+	end
+
+	local height = KEYBIND_CHROME + count * KEYBIND_ROW
+	self.Body.Paint(accentAt(0))
+	self.Frame.Size = UDim2.fromOffset(width, height)
+	self.Frame.Visible = self.Visible and count > 0 and (self.Moved or not (crowded and Library.Visible and #Library.Windows > 0))
+	if not self.Moved then
+		local x = below and viewport.X - width - 8 or 8
+		local y = below or math.max((viewport.Y - height) / 2, top)
+		self.Frame.Position = UDim2.fromOffset(math.floor(x * Library.Scale), math.floor(y * Library.Scale))
+	end
+end
+
+function KeybindList:SetVisible(visible)
+	self.Visible = visible
+	self:Refresh()
+end
+
+function KeybindList:SetTitle(title)
+	self.TitleLabel.Text = title
 end
 
 local function automaticScale()
@@ -1731,6 +1875,7 @@ local function applyVisibility()
 	if menuButton then
 		menuButton.Visible = UserInputService.PreferredInput == Enum.PreferredInput.Touch and #Library.Windows > 0
 	end
+	keybindsChanged()
 end
 
 local function start(parent)
@@ -1938,6 +2083,34 @@ function Library:CreateStatusPanel(info)
 	return panel
 end
 
+function Library:CreateKeybindList(info)
+	info = type(info) == "string" and { Title = info } or info or {}
+	start(info.Parent)
+	if self.KeybindList then
+		return self.KeybindList
+	end
+	local list = setmetatable({ Rows = {}, Visible = info.Visible ~= false }, KeybindList)
+	local frame, fill = accentFrame(root, "KeybindList")
+	list.Frame = frame
+	frame.ZIndex = 5
+	list.TitleLabel = label(fill, info.Title or "Keybinds", 16, UDim2.fromOffset(5, 2), UDim2.new(1, -10, 0, 22))
+	local handle = button(fill, UDim2.new(), UDim2.new(1, 0, 0, 26))
+	handle.Selectable = false
+	makeDraggable(handle, frame, function()
+		list.Moved = true
+	end)
+	list.Body = groupFrame(fill, 24)
+	list.Body.Outline.Position = UDim2.fromOffset(6, 24)
+	list.Body.Outline.Size = UDim2.new(1, -12, 1, -30)
+	if info.Position then
+		frame.Position = info.Position
+		list.Moved = true
+	end
+	self.KeybindList = list
+	list:Refresh()
+	return list
+end
+
 local toasts = {}
 
 local function layoutToasts()
@@ -1949,6 +2122,9 @@ local function layoutToasts()
 end
 
 function Library:Notify(info, duration)
+	if self.Unloaded then
+		return
+	end
 	info = type(info) == "string" and { Text = info } or info
 	start(info.Parent)
 	local lines = wrapText(info.Text or "", 44)
@@ -1973,6 +2149,9 @@ function Library:Notify(info, duration)
 	table.insert(toasts, toast)
 	layoutToasts()
 	task.delay(duration or info.Duration or 4, function()
+		if Library.Unloaded then
+			return
+		end
 		local index = table.find(toasts, toast)
 		if index then
 			table.remove(toasts, index)
@@ -2020,6 +2199,7 @@ function Library:SetTheme(changes)
 		panel.Arrow.SetColor(self.Theme.DimText)
 		panel:_layout()
 	end
+	keybindsChanged()
 end
 
 function Library:GetConfig(filter)
@@ -2149,11 +2329,19 @@ end
 
 function Library:BuildMenuSection(tab)
 	local section = tab:AddLeftGroupbox("Menu")
-	section:AddLabel("Menu key"):AddKeyPicker("MenuKeybind", { Default = self.ToggleKey.Name, Mode = "Press" })
+	section:AddLabel("Menu key"):AddKeyPicker("MenuKeybind", { Default = self.ToggleKey.Name, Mode = "Press", NoUI = true })
 	self.ToggleKeybind = self.Options.MenuKeybind
-	section:AddLabel("Unload key"):AddKeyPicker("UnloadKeybind", { Default = "None", Mode = "Press" })
+	section:AddLabel("Unload key"):AddKeyPicker("UnloadKeybind", { Default = "None", Mode = "Press", NoUI = true })
 	self.Options.UnloadKeybind:OnClick(function()
 		self:Unload()
+	end)
+	local list = self:CreateKeybindList()
+	section:AddToggle("ShowKeybinds", {
+		Text = "Show keybinds",
+		Default = UserInputService.PreferredInput ~= Enum.PreferredInput.Touch,
+		Tooltip = "A small list of your keys and which are on",
+	}):OnChanged(function(visible)
+		list:SetVisible(visible)
 	end)
 	section:AddDropdown("MenuSize", {
 		Text = "Menu size",
