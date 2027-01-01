@@ -28,7 +28,7 @@ end)
 local reducedMotion = hasMotionSetting and motionSetting == true
 
 local Library = {
-	Version = "0.4.0",
+	Version = "0.4.1",
 	Toggles = {},
 	Options = {},
 	Windows = {},
@@ -2021,6 +2021,9 @@ local function applyVisibility()
 end
 
 local function start(parent)
+	if Library.Unloaded then
+		error("[SutzUI] This copy was unloaded or replaced by a newer run, so this script stopped.", 3)
+	end
 	if screen then
 		return
 	end
@@ -2535,6 +2538,9 @@ function Library:Unload()
 		return
 	end
 	self.Unloaded = true
+	if shared.SutzUI == self then
+		shared.SutzUI = nil
+	end
 	for _, connection in connections do
 		connection:Disconnect()
 	end
@@ -2554,5 +2560,14 @@ function Library:Unload()
 	table.clear(themed)
 	table.clear(scales)
 end
+
+local older = shared.SutzUI
+if type(older) == "table" and type(older.Unload) == "function" then
+	local ok, problem = pcall(older.Unload, older)
+	if not ok then
+		warn("[SutzUI] The older menu did not unload cleanly: " .. tostring(problem))
+	end
+end
+shared.SutzUI = Library
 
 return Library

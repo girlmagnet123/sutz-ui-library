@@ -213,6 +213,7 @@ function harness.load(viewport, preferred, files)
 		TweenInfo = { new = function(...) return { ... } end },
 		warn = function(...) table.insert(harness.Errors, "warn: " .. tostring((...))) end,
 		print = function() end,
+		shared = {},
 	}
 	for _, name in { "Color3", "ColorSequence", "ColorSequenceKeypoint", "Font", "NumberSequence", "UDim", "UDim2", "Vector2", "Vector3" } do
 		environment[name] = roblox[name]
@@ -272,7 +273,13 @@ function harness.load(viewport, preferred, files)
 	end
 	original(fs.readFile("Example.lua"))()
 	task.wait(0.05)
-	return { Library = library, Camera = camera, Input = input, Gui = playerGui, Players = players, Environment = environment }
+	local function rerun()
+		library = nil
+		original(fs.readFile("Example.lua"))()
+		task.wait(0.05)
+		return library
+	end
+	return { Rerun = rerun, LoadLibrary = function() return original(source)() end, Library = library, Camera = camera, Input = input, Gui = playerGui, Players = players, Environment = environment }
 end
 
 function harness.dump(session, file)

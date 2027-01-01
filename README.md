@@ -58,6 +58,22 @@ See `Example.lua` for every control.
 - `Library:OnUnload(fn)` runs when the menu unloads. Stop your own loops and undo your changes there, or check `Library.Unloaded`.
 - Files are saved only where `writefile` exists. Without it, configs and themes last until you leave.
 
+## Running it again
+
+Run your script again and the new menu unloads the old one first, so you can test changes without pressing Unload. Only one menu is open at a time.
+
+Your own loops and changes are yours to stop, so the old run does not keep working in the background:
+
+```lua
+Library:OnUnload(function()
+	-- put things back, like walk speed
+end)
+
+while not Library.Unloaded do
+	task.wait(1)
+end
+```
+
 ## Keybind list
 
 A small panel on the left shows each key, its mode, and which ones are on. `BuildMenuSection` adds it for you, or call `Library:CreateKeybindList()` yourself.

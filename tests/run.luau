@@ -152,6 +152,50 @@ for name, v in { phone = V2.new(844, 390), portrait = V2.new(390, 844), laptop =
 end
 end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
 if not ok then failed += 1 print("ERROR", problem) end
+local again, againTrouble = xpcall(function()
+	local r = harness.load(V2.new(1920, 1080), "KeyboardAndMouse", {})
+	local function menus()
+		local n = 0
+		for _, child in r.Gui:GetChildren() do if child.Name == "SutzUI" then n += 1 end end
+		return n
+	end
+	local function listeners()
+		local n = 0
+		for _, signal in { r.Input.InputBegan, r.Input.InputEnded, r.Input.InputChanged, r.Players.PlayerAdded, r.Players.PlayerRemoving } do
+			for _ in signal.Handlers do n += 1 end
+		end
+		return n
+	end
+	local first, baseline = r.Library, listeners()
+	local order = {}
+	first:OnUnload(function() table.insert(order, r.Environment.shared.SutzUI == nil and "old cleaned" or "late") end)
+	local old = first
+	for i = 1, 5 do
+		local new = r.Rerun()
+		table.insert(order, "new ready")
+		check("run " .. i .. " replaces the last", new ~= old and old.Unloaded and not new.Unloaded and menus() == 1 and new.Gui.Parent == r.Gui)
+		old = new
+	end
+	check("old cleans up before new starts", order[1] == "old cleaned" and order[2] == "new ready" and #order == 6, table.concat(order, ","))
+	check("no listeners pile up", listeners() == baseline, `{baseline} {listeners()}`)
+	local newValue, oldValue = old.Toggles.QuestArrows.Value, first.Toggles.QuestArrows.Value
+	key(r, "Q") check("only the new menu hears keys", old.Toggles.QuestArrows.Value ~= newValue and first.Toggles.QuestArrows.Value == oldValue)
+
+	local slow = r.LoadLibrary()
+	check("loading replaces the menu", old.Unloaded and menus() == 0)
+	local latest = r.Rerun()
+	local ok, message = pcall(function() slow:CreateWindow("Slow") end)
+	check("a slow older run cannot take over", not ok and tostring(message):find("newer run") ~= nil and menus() == 1 and not latest.Unloaded)
+	latest.Unload = function() latest.Unloaded = true error("broken on purpose") end
+	local final = r.Rerun()
+	local warned = table.remove(harness.Errors)
+	check("a broken cleanup cannot block it", not final.Unloaded and menus() == 1 and tostring(warned):find("did not unload cleanly") ~= nil)
+	final:Unload()
+	check("normal unload clears the record", r.Environment.shared.SutzUI == nil and menus() == 0)
+	local plain = roblox.Instance.new("ScreenGui") plain.Name = "SutzUI" plain.Parent = r.Gui
+	local after = r.Rerun() check("menus from older versions go too", menus() == 1) after:Unload()
+end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
+if not again then failed += 1 print("ERROR", againTrouble) end
 local moved, moveTrouble = xpcall(function()
 	local m = harness.load(V2.new(1920, 1080), "KeyboardAndMouse")
 	local lib, opt, tog = m.Library, m.Library.Options, m.Library.Toggles
